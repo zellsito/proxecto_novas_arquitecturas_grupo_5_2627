@@ -181,8 +181,8 @@
     {
         "id": "9f4c978c3b0727f3",
         "type": "mqtt-broker",
-        "name": "Test Mosquitto",
-        "broker": "test.mosquitto.org",
+        "name": "Local Mosquitto",
+        "broker": "bunkeros-mosquitto",
         "port": 1883,
         "clientid": "",
         "autoConnect": true,
@@ -1651,6 +1651,8 @@
         "qos": "0",
         "datatype": "auto-detect",
         "broker": "9f4c978c3b0727f3",
+        "nl": false,
+        "rap": false,
         "inputs": 0,
         "x": 160,
         "y": 100,
@@ -1789,15 +1791,15 @@
         "id": "03b91a82-b458-4618-b0c1-c25e49c0d3d4",
         "type": "debug",
         "z": "7a124bcf-0937-4b52-8d89-7bf2cef7093f",
+        "name": "Debug MQTT ESP32",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
         "x": 470,
         "y": 100,
-        "wires": [],
-        "active": true,
-        "complete": "payload",
-        "console": false,
-        "name": "Debug MQTT ESP32",
-        "targetType": "msg",
-        "tosidebar": true,
-        "tostatus": false
+        "wires": []
     }
 ]
