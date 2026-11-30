@@ -1,6 +1,6 @@
 <mxfile host="app.diagrams.net">
   <diagram name="Página-1" id="VJS_o7sxGDC8hXCU1nbU">
-    <mxGraphModel dx="1414" dy="743" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
+    <mxGraphModel dx="982" dy="516" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
@@ -43,14 +43,14 @@
         <mxCell id="1W1NfW6pXv-q6KANuk_Q-14" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;autosize=1;resizable=0;" value="WSL" vertex="1">
           <mxGeometry height="30" width="50" x="655" y="350" as="geometry" />
         </mxCell>
-        <mxCell id="1W1NfW6pXv-q6KANuk_Q-15" edge="1" parent="1" source="1W1NfW6pXv-q6KANuk_Q-13" style="endArrow=none;html=1;rounded=0;defaultLabelBackgroundColor=page;labelPadding=0 4;entryX=0.08;entryY=0.01;entryDx=0;entryDy=0;entryPerimeter=0;" target="1W1NfW6pXv-q6KANuk_Q-8" value="">
+        <mxCell id="1W1NfW6pXv-q6KANuk_Q-15" edge="1" parent="1" source="1W1NfW6pXv-q6KANuk_Q-13" style="endArrow=none;html=1;rounded=0;defaultLabelBackgroundColor=page;labelPadding=0 4;entryX=0.073;entryY=0.003;entryDx=0;entryDy=0;entryPerimeter=0;exitX=0.048;exitY=-0.003;exitDx=0;exitDy=0;exitPerimeter=0;" target="1W1NfW6pXv-q6KANuk_Q-8" value="">
           <mxGeometry height="50" relative="1" width="50" as="geometry">
             <mxPoint x="390" y="410" as="sourcePoint" />
             <mxPoint x="440" y="360" as="targetPoint" />
           </mxGeometry>
         </mxCell>
         <mxCell id="1W1NfW6pXv-q6KANuk_Q-16" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;autosize=1;resizable=0;" value="MAPEO WSL" vertex="1">
-          <mxGeometry height="30" width="100" x="320" y="305" as="geometry" />
+          <mxGeometry height="30" width="100" x="350" y="350" as="geometry" />
         </mxCell>
         <mxCell id="1W1NfW6pXv-q6KANuk_Q-17" parent="1" style="rounded=0;whiteSpace=wrap;html=1;" value="" vertex="1">
           <mxGeometry height="250" width="340" x="350" y="380" as="geometry" />
@@ -86,7 +86,16 @@
           </mxGeometry>
         </mxCell>
         <mxCell id="1W1NfW6pXv-q6KANuk_Q-26" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;autosize=1;resizable=0;" value="MAPEO DOCKER" vertex="1">
-          <mxGeometry height="30" width="120" x="355" y="350" as="geometry" />
+          <mxGeometry height="30" width="120" x="380" y="390" as="geometry" />
+        </mxCell>
+        <mxCell id="MrJUuciLgoNli5ZRDmvY-1" edge="1" parent="1" source="1W1NfW6pXv-q6KANuk_Q-19" style="endArrow=none;html=1;rounded=0;defaultLabelBackgroundColor=page;labelPadding=0 4;entryX=0.075;entryY=-0.001;entryDx=0;entryDy=0;entryPerimeter=0;" target="1W1NfW6pXv-q6KANuk_Q-17" value="">
+          <mxGeometry height="50" relative="1" width="50" as="geometry">
+            <mxPoint x="240" y="340" as="sourcePoint" />
+            <mxPoint x="290" y="290" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="MrJUuciLgoNli5ZRDmvY-4" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;autosize=1;resizable=0;" value="Firewall" vertex="1">
+          <mxGeometry height="30" width="60" x="334" y="305" as="geometry" />
         </mxCell>
       </root>
     </mxGraphModel>
