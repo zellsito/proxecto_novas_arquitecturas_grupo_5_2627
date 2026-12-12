@@ -10,6 +10,6 @@ services:
       - PORT=8080
       - WIKI_DIR=/wiki
     volumes:
-      - ./wiki_repo:/wiki:ro
-      - ./scripts/wiki_preview.py:/app/wiki_preview.py:ro
+      - ../wiki_repo:/wiki:ro
+      - ../scripts/wiki_preview.py:/app/wiki_preview.py:ro
     command: ["python3", "/app/wiki_preview.py", "/wiki", "8080"]

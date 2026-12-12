@@ -9,7 +9,10 @@ services:
       - ./mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
 
   nodered:
-    image: nodered/node-red:latest
+    image: bunkeros-nodered:latest
+    build:
+      context: .
+      dockerfile: nodered.Dockerfile
     container_name: bunkeros-nodered
     restart: unless-stopped
     depends_on:
@@ -23,5 +26,16 @@ services:
       - OPENWEATHER_CITY=${OPENWEATHER_CITY:-Vigo,ES}
       - OPENWEATHER_API_KEY=${OPENWEATHER_API_KEY:-}
     volumes:
-      - ./node_red_data:/data
       - ./settings.js:/data/settings.js:ro
+      - ./flows.json:/data/flows.json
+
+  nginx:
+    image: nginx:alpine
+    container_name: bunkeros-nginx
+    restart: unless-stopped
+    depends_on:
+      - nodered
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro

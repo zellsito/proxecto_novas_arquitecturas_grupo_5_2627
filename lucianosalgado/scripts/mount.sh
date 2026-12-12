@@ -1,49 +1,58 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Script genérico para montar / desmontar placas USB (Arduino, nRF, ESP32, etc.)
-# en WSL usando usbipd-win.
+# Script genérico para montar / desmontar una o múltiples placas USB
+# (Arduino, nRF, ESP32, etc.) en WSL usando usbipd-win.
+#
+# - Nunca hace detach de dispositivos ya montados (solo con -d/--detach).
+# - Soporta múltiples dispositivos a la vez en modo vigilancia (por defecto)
+#   o en modo una sola vez (-1).
 # ==============================================================================
 set -euo pipefail
 
 DEFAULT_PATTERN="1366:|J-Link|nRF|2341:|2a03:|Arduino|Genuino|1a86:|CH340|CH341|10c4:|CP210|0403:|FTDI|FT232|067b:|PL2303|303a:|Espressif|0483:|ST-Link|USB[- ]?Serial|UART|COM[0-9]+"
 
 ACTION="attach"
-AUTO_ATTACH=true
-TARGET=""
+WATCH=true
+INTERVAL="1.5"
+TARGETS=()
 
 usage() {
     cat <<'EOF'
-Uso: mount.sh [opciones] [busid|filtro]
+Uso: mount.sh [opciones] [busid|filtro ...]
 
-Por defecto monta con auto-reconexión (--auto-attach) y queda en primer plano
-reconectando automáticamente si la placa se reinicia o se desconecta.
+Por defecto vigila y mantiene montados TODOS los dispositivos coincidentes
+(uno o varios a la vez), reconectándolos automáticamente si se reinician o
+se enchufan nuevos, sin desmontar nunca los que ya están montados.
 
 Opciones:
-  -1, --once     Monta una sola vez y termina (sin quedar reconectando)
-  -a, --auto     Usa auto-reconexión (comportamiento por defecto)
-  -d, --detach   Desmonta el dispositivo de WSL y lo devuelve a Windows
-  -l, --list     Lista los dispositivos USB conectados en Windows
-  -h, --help     Muestra esta ayuda
+  -1, --once           Monta una sola vez y termina (sin quedar vigilando)
+  -a, --auto, --watch  Modo vigilancia continua (comportamiento por defecto)
+  -i, --interval SEG   Intervalo de comprobación en segundos (por defecto: 1.5)
+  -d, --detach         Desmonta dispositivo(s) de WSL y los devuelve a Windows
+  -l, --list           Lista los dispositivos USB conectados en Windows
+  -h, --help           Muestra esta ayuda
 
 Ejemplos:
-  mount.sh              # Detecta automáticamente y queda reconectando
-  mount.sh -1           # Monta una sola vez y vuelve a la terminal
-  mount.sh arduino      # Filtra por nombre o VID:PID
-  mount.sh 1-4          # Monta directamente el BUSID 1-4
-  mount.sh -d           # Desmonta el dispositivo detectado
-  mount.sh -d 1-4       # Desmonta el BUSID 1-4
+  mount.sh                 # Vigila y mantiene montadas todas las placas (ESP32, Arduino, etc.)
+  mount.sh 4-3 4-4         # Vigila y mantiene montados los BUSIDs 4-3 y 4-4 a la vez
+  mount.sh espressif       # Vigila y mantiene montados los dispositivos que coincidan
+  mount.sh -1              # Monta una sola vez todas las placas detectadas y sale
+  mount.sh -1 4-3 4-4      # Monta una sola vez 4-3 y 4-4 sin tocar los ya montados
+  mount.sh -d              # Desmonta dispositivos montados (pregunta si hay varios)
+  mount.sh -d 4-3          # Desmonta el BUSID 4-3
+  mount.sh -l              # Lista los dispositivos USB en Windows
 EOF
 }
 
 show_ports() {
-    echo "Puertos serie disponibles:"
     shopt -s nullglob
     local ports=(/dev/ttyACM* /dev/ttyUSB*)
     shopt -u nullglob
     if [ "${#ports[@]}" -gt 0 ]; then
-        ls -l "${ports[@]}"
+        echo "    Puertos serie disponibles:"
+        ls -l "${ports[@]}" | sed 's/^/      /'
     else
-        echo "Aún no asignó /dev/ttyACM* o /dev/ttyUSB* (dale un par de segundos)."
+        echo "    (Aún sin /dev/ttyACM* o /dev/ttyUSB*)"
     fi
 }
 
@@ -56,16 +65,99 @@ check_dialout() {
     fi
 }
 
+is_busid() {
+    [[ "$1" =~ ^[0-9]+-[0-9]+(\.[0-9]+)*$ ]]
+}
+
+get_connected() {
+    usbipd.exe list < /dev/null 2>/dev/null | tr -d '\r' | grep -E '^[0-9]+-[0-9]+' || true
+}
+
+filter_matches() {
+    local connected="$1"
+    if [ "${#TARGETS[@]}" -eq 0 ]; then
+        printf '%s\n' "$connected" | grep -iE -- "$DEFAULT_PATTERN" || true
+        return
+    fi
+
+    local all_busids=true
+    for t in "${TARGETS[@]}"; do
+        if ! is_busid "$t"; then
+            all_busids=false
+            break
+        fi
+    done
+
+    if [ "$all_busids" = true ]; then
+        local regex="^("
+        local first=true
+        for t in "${TARGETS[@]}"; do
+            local escaped="${t//./\\.}"
+            if [ "$first" = true ]; then
+                regex+="$escaped"
+                first=false
+            else
+                regex+="|$escaped"
+            fi
+        done
+        regex+=")[[:space:]]"
+        printf '%s\n' "$connected" | grep -E -- "$regex" || true
+    else
+        local pattern=""
+        for t in "${TARGETS[@]}"; do
+            if [ -z "$pattern" ]; then
+                pattern="$t"
+            else
+                pattern+="|$t"
+            fi
+        done
+        printf '%s\n' "$connected" | grep -iE -- "$pattern" || true
+    fi
+}
+
+get_state() {
+    local line="$1"
+    if [[ "$line" =~ [[:space:]]Attached[[:space:]]*$ ]]; then
+        echo "Attached"
+    elif [[ "$line" =~ [[:space:]]Not\ shared[[:space:]]*$ ]]; then
+        echo "Not shared"
+    elif [[ "$line" =~ [[:space:]]Shared[[:space:]]*$ ]]; then
+        echo "Shared"
+    else
+        echo "Unknown"
+    fi
+}
+
+bind_device() {
+    local busid="$1"
+    if command -v powershell.exe >/dev/null 2>&1; then
+        echo "[*] El dispositivo $busid está 'Not shared'. Solicitando UAC en Windows para 'usbipd bind'..."
+        powershell.exe -NoProfile -Command "Start-Process usbipd -ArgumentList 'bind --busid ${busid}' -Verb RunAs -Wait" < /dev/null || true
+    else
+        echo "[!] El dispositivo $busid está 'Not shared'. Abrí PowerShell como Administrador en Windows y corré:"
+        echo "    usbipd bind --busid $busid"
+        return 1
+    fi
+}
+
 while [ $# -gt 0 ]; do
     case "$1" in
         detach|-d|--detach)
             ACTION="detach"
             ;;
-        -a|--auto)
-            AUTO_ATTACH=true
+        -a|--auto|--watch)
+            WATCH=true
             ;;
         -1|--once)
-            AUTO_ATTACH=false
+            WATCH=false
+            ;;
+        -i|--interval)
+            shift
+            if [ $# -eq 0 ]; then
+                echo "[!] Falta el valor para --interval."
+                exit 1
+            fi
+            INTERVAL="$1"
             ;;
         list|-l|--list)
             ACTION="list"
@@ -80,7 +172,7 @@ while [ $# -gt 0 ]; do
             exit 1
             ;;
         *)
-            TARGET="$1"
+            TARGETS+=("$1")
             ;;
     esac
     shift
@@ -96,137 +188,207 @@ if [ "$ACTION" = "list" ]; then
     exit 0
 fi
 
-# Obtener solo la sección de dispositivos conectados (líneas que empiezan con BUSID tipo 1-4)
-CONNECTED=$(usbipd.exe list < /dev/null 2>/dev/null | tr -d '\r' | grep -E '^[0-9]+-[0-9]+' || true)
-
-if [ -z "$CONNECTED" ]; then
-    echo "[!] No se detectaron dispositivos USB conectados en Windows."
-    exit 1
-fi
-
-BUSID=""
-MATCH_LINE=""
-
-if [[ "$TARGET" =~ ^[0-9]+-[0-9]+(\.[0-9]+)*$ ]]; then
-    BUSID="$TARGET"
-    MATCH_LINE=$(printf '%s\n' "$CONNECTED" | grep -E "^${BUSID}[[:space:]]" | head -n 1 || true)
-    if [ -z "$MATCH_LINE" ]; then
-        echo "[!] No se encontró el BUSID '$BUSID' entre los dispositivos conectados."
-        echo "$CONNECTED"
-        exit 1
-    fi
-else
-    PATTERN="${TARGET:-$DEFAULT_PATTERN}"
-    MATCHES=$(printf '%s\n' "$CONNECTED" | grep -iE -- "$PATTERN" || true)
-
-    if [ -z "$MATCHES" ]; then
-        echo "[!] No se detectó ningún dispositivo que coincida con: $PATTERN"
-        echo ""
-        echo "Dispositivos conectados en Windows:"
-        usbipd.exe list < /dev/null | tr -d '\r'
-        echo ""
-        echo "Tip: pasá el BUSID (ej: $0 1-4) o una palabra clave (ej: $0 arduino)."
+# ------------------------------------------------------------------------------
+# Acción: DETACH (solo cuando el usuario lo pide explícitamente)
+# ------------------------------------------------------------------------------
+if [ "$ACTION" = "detach" ]; then
+    CONNECTED=$(get_connected)
+    if [ -z "$CONNECTED" ]; then
+        echo "[!] No se detectaron dispositivos USB conectados en Windows."
         exit 1
     fi
 
-    mapfile -t LINES <<< "$MATCHES"
+    MATCHES=$(filter_matches "$CONNECTED")
+    ATTACHED_MATCHES=$(printf '%s\n' "$MATCHES" | grep -E '[[:space:]]Attached[[:space:]]*$' || true)
 
-    if [ "${#LINES[@]}" -eq 1 ]; then
-        MATCH_LINE="${LINES[0]}"
+    if [ -z "$ATTACHED_MATCHES" ]; then
+        echo "[i] No hay dispositivos coincidentes montados actualmente en WSL."
+        exit 0
+    fi
+
+    mapfile -t LINES <<< "$ATTACHED_MATCHES"
+
+    TO_DETACH=()
+    if [ "${#TARGETS[@]}" -gt 0 ] || [ "${#LINES[@]}" -eq 1 ]; then
+        TO_DETACH=("${LINES[@]}")
     elif [ -t 0 ]; then
-        echo "[i] Se detectaron varios dispositivos:"
+        echo "[i] Dispositivos montados actualmente en WSL:"
         for i in "${!LINES[@]}"; do
             printf "  [%d] %s\n" "$((i + 1))" "${LINES[$i]}"
         done
-        read -rp "Elegí un número (1-${#LINES[@]}): " CHOICE
-        if ! [[ "$CHOICE" =~ ^[0-9]+$ ]] || [ "$CHOICE" -lt 1 ] || [ "$CHOICE" -gt "${#LINES[@]}" ]; then
+        echo "  [a] Todos"
+        read -rp "Elegí un número (1-${#LINES[@]}) o 'a' para todos: " CHOICE
+        if [[ "$CHOICE" =~ ^[aA]$ ]]; then
+            TO_DETACH=("${LINES[@]}")
+        elif [[ "$CHOICE" =~ ^[0-9]+$ ]] && [ "$CHOICE" -ge 1 ] && [ "$CHOICE" -le "${#LINES[@]}" ]; then
+            TO_DETACH=("${LINES[$((CHOICE - 1))]}")
+        else
             echo "[!] Selección inválida."
             exit 1
         fi
-        MATCH_LINE="${LINES[$((CHOICE - 1))]}"
     else
-        echo "[!] Hay múltiples dispositivos coincidentes. Especificá el BUSID o un filtro más preciso:"
+        echo "[!] Hay múltiples dispositivos montados. Especificá el BUSID:"
         printf '%s\n' "${LINES[@]}"
         exit 1
     fi
 
-    BUSID=$(awk '{print $1}' <<< "$MATCH_LINE")
-fi
-
-echo "[i] Dispositivo seleccionado: $MATCH_LINE"
-
-if [ "$ACTION" = "detach" ]; then
-    echo "[*] Desconectando $BUSID de WSL..."
-    usbipd.exe detach --busid "$BUSID" < /dev/null || true
-    echo "[✓] Dispositivo devuelto a Windows."
+    for line in "${TO_DETACH[@]}"; do
+        busid=$(awk '{print $1}' <<< "$line")
+        echo "[*] Desmontando $busid de WSL..."
+        if usbipd.exe detach --busid "$busid" < /dev/null; then
+            sleep 0.5
+            local_after=$(get_connected | grep -E "^${busid//./\\.}[[:space:]]" | head -n 1 || true)
+            if [[ "$local_after" =~ [[:space:]]Attached[[:space:]]*$ ]]; then
+                echo "[!] $busid se volvió a montar solo inmediatamente."
+                echo "    Tenés otro proceso 'usbipd --auto-attach' o 'mount.sh' corriendo en otra terminal o en Windows."
+            else
+                echo "[✓] $busid devuelto a Windows."
+            fi
+        else
+            echo "[!] Falló 'usbipd.exe detach --busid $busid'."
+        fi
+    done
     exit 0
 fi
 
-if [[ "$MATCH_LINE" =~ [[:space:]]Attached[[:space:]]*$ ]]; then
-    if [ "$AUTO_ATTACH" = true ]; then
-        echo "[*] El dispositivo $BUSID ya estaba montado; reenganchando en modo auto-reconexión..."
-        usbipd.exe detach --busid "$BUSID" < /dev/null || true
-        sleep 0.5
-    else
-        echo "[✓] El dispositivo $BUSID ya estaba montado en WSL."
-        show_ports
-        check_dialout
-        exit 0
-    fi
-fi
+# ------------------------------------------------------------------------------
+# Acción: ATTACH (una vez o en modo vigilancia continua, sin hacer detach nunca)
+# ------------------------------------------------------------------------------
+declare -A LAST_STATE=()
+declare -A BIND_TRIED=()
+declare -A EVER_ATTACHED=()
 
-if [[ "$MATCH_LINE" =~ [[:space:]]Not\ shared[[:space:]]*$ ]]; then
-    if command -v powershell.exe >/dev/null 2>&1; then
-        echo "[*] El dispositivo $BUSID no está compartido. Solicitando elevación (UAC) en Windows para ejecutar 'usbipd bind'..."
-        powershell.exe -NoProfile -Command "Start-Process usbipd -ArgumentList 'bind --busid ${BUSID}' -Verb RunAs -Wait" < /dev/null || true
+process_cycle() {
+    local connected
+    connected=$(get_connected)
+    local matches=""
+    if [ -n "$connected" ]; then
+        matches=$(filter_matches "$connected")
+    fi
+
+    declare -A SEEN_NOW=()
+    local any_matched=false
+    local any_attached_now=false
+
+    if [ -n "$matches" ]; then
+        while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            any_matched=true
+            local busid state prev_state
+            busid=$(awk '{print $1}' <<< "$line")
+            state=$(get_state "$line")
+            prev_state="${LAST_STATE[$busid]:-}"
+            SEEN_NOW["$busid"]=1
+
+            if [ "$state" = "Attached" ]; then
+                if [ "$prev_state" != "Attached" ]; then
+                    echo "[✓] $busid ya estaba montado en WSL (sin tocar): $line"
+                    LAST_STATE["$busid"]="Attached"
+                    EVER_ATTACHED["$busid"]=1
+                    any_attached_now=true
+                fi
+                continue
+            fi
+
+            if [ "$state" = "Not shared" ]; then
+                if [ -z "${BIND_TRIED[$busid]:-}" ]; then
+                    BIND_TRIED["$busid"]=1
+                    bind_device "$busid" || true
+                    # Re-comprobar estado tras bind
+                    local updated
+                    updated=$(get_connected | grep -E "^${busid//./\\.}[[:space:]]" | head -n 1 || true)
+                    if [ -n "$updated" ]; then
+                        state=$(get_state "$updated")
+                        line="$updated"
+                    fi
+                else
+                    if [ "$prev_state" != "Not shared" ]; then
+                        echo "[!] $busid sigue en 'Not shared'. Ejecutá en PowerShell (Admin): usbipd bind --busid $busid"
+                        LAST_STATE["$busid"]="Not shared"
+                    fi
+                    continue
+                fi
+            fi
+
+            if [ "$state" = "Shared" ]; then
+                if [ -n "${EVER_ATTACHED[$busid]:-}" ]; then
+                    echo "[↻] Reconectando $busid a WSL: $line"
+                else
+                    echo "[*] Montando $busid a WSL: $line"
+                fi
+
+                if usbipd.exe attach --wsl --busid "$busid" < /dev/null >/dev/null 2>&1; then
+                    echo "[✓] $busid montado correctamente en WSL."
+                    LAST_STATE["$busid"]="Attached"
+                    EVER_ATTACHED["$busid"]=1
+                    any_attached_now=true
+                else
+                    if [ "$prev_state" != "AttachFailed" ]; then
+                        echo "[!] No se pudo montar $busid (reintentando...)."
+                        LAST_STATE["$busid"]="AttachFailed"
+                    fi
+                fi
+            fi
+        done <<< "$matches"
+    fi
+
+    # Detectar dispositivos que se desconectaron temporalmente (ej: reinicio/flasheo)
+    for busid in "${!LAST_STATE[@]}"; do
+        if [ -z "${SEEN_NOW[$busid]:-}" ] && [ "${LAST_STATE[$busid]}" != "Disconnected" ]; then
+            echo "[i] $busid desconectado (esperando a que vuelva para reconectar)..."
+            LAST_STATE["$busid"]="Disconnected"
+        fi
+    done
+
+    if [ "$any_attached_now" = true ]; then
+        sleep 1
+        show_ports
+    fi
+
+    if [ "$any_matched" = true ]; then
+        return 0
     else
-        echo "[!] El dispositivo $BUSID está en estado 'Not shared'. Abrí PowerShell como Administrador en Windows y corré:"
-        echo "    usbipd bind --busid $BUSID"
+        return 1
+    fi
+}
+
+check_dialout
+
+if [ "$WATCH" = false ]; then
+    if ! process_cycle; then
+        echo "[!] No se detectó ningún dispositivo coincidente conectado en Windows."
+        echo ""
+        echo "Dispositivos conectados en Windows:"
+        usbipd.exe list < /dev/null | tr -d '\r'
+        echo ""
+        echo "Tip: pasá uno o varios BUSIDs (ej: $0 -1 4-3 4-4) o una palabra clave (ej: $0 -1 espressif)."
         exit 1
     fi
-fi
-
-if [ "$AUTO_ATTACH" = true ]; then
-    check_dialout
-    echo "[*] Montando $BUSID a WSL con auto-reconexión (Ctrl+C para detener)..."
-    (sleep 2 && show_ports) &
-    PORTS_PID=$!
-    cleanup_auto() {
-        kill "$PORTS_PID" 2>/dev/null || true
-        echo ""
-        echo "[i] Auto-reconexión detenida. Usá '$0 -d' si querés devolver el dispositivo a Windows."
-        exit 0
-    }
-    trap cleanup_auto INT TERM
-
-    set +e
-    usbipd.exe attach --wsl --busid "$BUSID" --auto-attach < /dev/null
-    STATUS=$?
-    set -e
-
-    kill "$PORTS_PID" 2>/dev/null || true
-    trap - INT TERM
-
-    if [ "$STATUS" -ne 0 ]; then
-        echo ""
-        echo "[!] No se pudo montar el dispositivo $BUSID."
-        echo "    Si rechazaste el UAC o sigue en 'Not shared', corré en PowerShell como Administrador:"
-        echo "    usbipd bind --busid $BUSID"
-        exit "$STATUS"
-    fi
     exit 0
 fi
 
-echo "[*] Montando $BUSID a WSL..."
-if ! usbipd.exe attach --wsl --busid "$BUSID" < /dev/null; then
+cleanup_watch() {
     echo ""
-    echo "[!] No se pudo montar el dispositivo $BUSID."
-    echo "    Si rechazaste el UAC o sigue en 'Not shared', corré en PowerShell como Administrador:"
-    echo "    usbipd bind --busid $BUSID"
-    exit 1
+    echo "[i] Vigilancia detenida. Los dispositivos siguen montados en WSL (usá '$0 -d' para desmontar)."
+    exit 0
+}
+trap cleanup_watch INT TERM
+
+if [ "${#TARGETS[@]}" -gt 0 ]; then
+    echo "[*] Vigilando dispositivos (${TARGETS[*]}) cada ${INTERVAL}s sin desmontar nada (Ctrl+C para salir)..."
+else
+    echo "[*] Vigilando todas las placas USB cada ${INTERVAL}s sin desmontar nada (Ctrl+C para salir)..."
 fi
 
-echo "[✓] Dispositivo montado correctamente en WSL."
-sleep 1
-show_ports
-check_dialout
+WAITING_MSG_SHOWN=false
+while true; do
+    if process_cycle; then
+        WAITING_MSG_SHOWN=false
+    else
+        if [ "$WAITING_MSG_SHOWN" = false ] && [ "${#LAST_STATE[@]}" -eq 0 ]; then
+            echo "[i] Esperando a que se conecte algún dispositivo USB coincidente..."
+            WAITING_MSG_SHOWN=true
+        fi
+    fi
+    sleep "$INTERVAL"
+done

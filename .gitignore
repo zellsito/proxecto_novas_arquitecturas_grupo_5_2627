@@ -1,6 +1,6 @@
 wiki_repo/
 lucianosalgado/borrador/
 .*
-node_red_data/
+pi-iot/node_red_data/
 **/secrets.h
 
