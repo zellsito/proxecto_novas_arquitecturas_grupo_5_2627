@@ -4,3 +4,9 @@ lucianosalgado/borrador/
 pi-iot/node_red_data/
 **/secrets.h
 
+# Archivos generados por Node-RED
+node_red_data/node_modules/
+
+# Dependencias y archivos temporales de Node-RED
+node_red_data/.npm/
+node_red_data/.cache/
